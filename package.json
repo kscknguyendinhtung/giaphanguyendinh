@@ -1,8 +1,0 @@
-{
-  "name": "gia-pha",
-  "version": "1.0.0",
-  "private": true,
-  "type": "module",
-  "description": "Gia phả dòng họ: cây gia phả cổ phong, album ảnh, bản đồ 34 tỉnh mới",
-  "dependencies": { "@vercel/blob": "^3.0.1" }
-}
