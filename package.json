@@ -4,5 +4,5 @@
   "private": true,
   "type": "module",
   "description": "Gia phả dòng họ: cây gia phả cổ phong, album ảnh, bản đồ 34 tỉnh mới",
-  "dependencies": { "@vercel/blob": "^3.0.1" }
+  "dependencies": { "@vercel/blob": "^3.0.1", "redis": "^6.4.0" }
 }

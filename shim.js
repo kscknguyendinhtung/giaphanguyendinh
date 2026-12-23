@@ -19,7 +19,7 @@
   async function pull() {
     if (mode === 'local') return;
     const r = await fetch('/api/db', { headers: H(), cache: 'no-store' });
-    if (!r.ok) { const j = await r.json().catch(() => ({})); throw { status: r.status, code: j.error || '' } }
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw { status: r.status, code: j.error || '', found: j.found, detail: j.detail } }
     const j = await r.json(); docs = j.docs || {}; edit = !!j.edit; lastSync = new Date(); emit(); syncLabel();
   }
   function init() {
@@ -29,7 +29,7 @@
       catch (e) {
         // Chỉ dùng chế độ trong trình duyệt khi không có máy chủ (mở file, web tĩnh). Trên Vercel mà lỗi thì báo lỗi, không lưu riêng từng máy.
         if (location.protocol === 'file:' || e?.status === 404) { mode = 'local'; edit = true; try { docs = JSON.parse(localStorage.getItem(LDB) || '{}') } catch (e2) { docs = {} } banner('Chế độ ngoại tuyến: dữ liệu chỉ lưu trong trình duyệt này, người khác không thấy.', '#8a6d1a') }
-        else { mode = 'broken'; why = e?.code === 'no_storage' ? 'Máy chủ chưa nối kho dữ liệu. Vào Vercel → project → Storage, nối Upstash for Redis với project rồi bấm Redeploy.' : 'Không kết nối được máy chủ dữ liệu (' + (e?.status || 'mạng') + '). Tải lại trang sau ít phút.'; banner(why, '#9b1c12') }
+        else { mode = 'broken'; why = e?.code === 'no_storage' ? 'Máy chủ chưa thấy kho dữ liệu. Vào Vercel → project → Storage, nối Upstash for Redis với project (chọn cả Production), rồi vào Deployments bấm Redeploy. Biến kho đang có: ' + ((e.found || []).join(', ') || 'chưa có biến nào') : e?.code === 'storage_error' ? 'Kho dữ liệu báo lỗi: ' + (e.detail || '') : 'Không kết nối được máy chủ dữ liệu (' + (e?.status || 'mạng') + '). Tải lại trang sau ít phút.'; banner(why, '#9b1c12') }
       }
       loginButton(); offerLocalUpload();
     })();
