@@ -1,6 +1,0 @@
-{
-  "rewrites": [{ "source": "/_blob/:id", "destination": "/api/blob?id=:id" }],
-  "headers": [
-    { "source": "/(bg|f|map)/(.*)", "headers": [{ "key": "Cache-Control", "value": "public, max-age=604800" }] }
-  ]
-}
