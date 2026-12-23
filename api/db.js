@@ -1,8 +1,8 @@
-import { redis, hasKV, KEY, canEdit, readBody } from './_lib.js';
+import { redis, hasKV, KEY, canEdit, readBody, storeInfo } from './_lib.js';
 const okPath = p => typeof p === 'string' && /^[A-Za-z0-9_\-\/]{1,200}$/.test(p) && p.split('/').length % 2 === 0;
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
-  if (!hasKV()) return res.status(503).json({ error: 'no_storage' });
+  if (!hasKV()) return res.status(503).json({ error: 'no_storage', found: storeInfo().found });
   try {
     if (req.method === 'GET') {
       const arr = (await redis('HGETALL', KEY)) || [];
@@ -26,5 +26,5 @@ export default async function handler(req, res) {
     if (s.length > 900000) return res.status(413).json({ error: 'too_large' });
     await redis('HSET', KEY, path, s);
     return res.json({ ok: true, data: v });
-  } catch (e) { return res.status(500).json({ error: String(e.message || e) }); }
+  } catch (e) { return res.status(500).json({ error: 'storage_error', detail: String(e.message || e).slice(0, 200) }); }
 }
