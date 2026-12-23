@@ -5,7 +5,7 @@
   const LSK = 'gp-pw', LDB = 'gp-local-db';
   const pw = () => { try { return localStorage.getItem(LSK) || '' } catch (e) { return '' } };
   const H = (x = {}) => ({ ...x, 'x-edit-password': pw() });
-  let docs = {}, mode = null, edit = false, ready = null;
+  let docs = {}, mode = null, edit = false, ready = null, lastSync = null, why = '';
   const subs = new Set();
   const isColl = p => p.split('/').length % 2 === 1;
   const snapColl = c => ({
@@ -18,20 +18,25 @@
   const saveLocal = () => { try { localStorage.setItem(LDB, JSON.stringify(docs)) } catch (e) {} };
   async function pull() {
     if (mode === 'local') return;
-    const r = await fetch('/api/db', { headers: H() });
-    if (!r.ok) throw new Error('db ' + r.status);
-    const j = await r.json(); docs = j.docs || {}; edit = !!j.edit; emit();
+    const r = await fetch('/api/db', { headers: H(), cache: 'no-store' });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw { status: r.status, code: j.error || '' } }
+    const j = await r.json(); docs = j.docs || {}; edit = !!j.edit; lastSync = new Date(); emit(); syncLabel();
   }
   function init() {
     if (ready) return ready;
     ready = (async () => {
-      try { await pull(); mode = 'server'; setInterval(() => { if (!document.hidden) pull().catch(() => {}) }, 15000); document.addEventListener('visibilitychange', () => { if (!document.hidden) pull().catch(() => {}) }) }
-      catch (e) { mode = 'local'; edit = true; try { docs = JSON.parse(localStorage.getItem(LDB) || '{}') } catch (e2) { docs = {} } }
-      loginButton();
+      try { await pull(); mode = 'server'; setInterval(() => { if (!document.hidden) pull().catch(() => {}) }, 10000); document.addEventListener('visibilitychange', () => { if (!document.hidden) pull().catch(() => {}) }) }
+      catch (e) {
+        // Chỉ dùng chế độ trong trình duyệt khi không có máy chủ (mở file, web tĩnh). Trên Vercel mà lỗi thì báo lỗi, không lưu riêng từng máy.
+        if (location.protocol === 'file:' || e?.status === 404) { mode = 'local'; edit = true; try { docs = JSON.parse(localStorage.getItem(LDB) || '{}') } catch (e2) { docs = {} } banner('Chế độ ngoại tuyến: dữ liệu chỉ lưu trong trình duyệt này, người khác không thấy.', '#8a6d1a') }
+        else { mode = 'broken'; why = e?.code === 'no_storage' ? 'Máy chủ chưa nối kho dữ liệu. Vào Vercel → project → Storage, nối Upstash for Redis với project rồi bấm Redeploy.' : 'Không kết nối được máy chủ dữ liệu (' + (e?.status || 'mạng') + '). Tải lại trang sau ít phút.'; banner(why, '#9b1c12') }
+      }
+      loginButton(); offerLocalUpload();
     })();
     return ready;
   }
   async function write(op, path, data) {
+    if (mode === 'broken') throw { code: 'no_storage', message: why };
     if (mode === 'local') {
       if (op === 'delete') delete docs[path];
       else if (op === 'update') { if (!(path in docs)) throw { code: 'not_found' }; docs[path] = { ...docs[path], ...data } }
@@ -50,8 +55,8 @@
     set: d => write('set', path, clean(d)),
     update: d => write('update', path, clean(d)),
     delete: () => write('delete', path),
-    get: async () => { await init(); return isColl(path) ? snapColl(path) : snapDoc(path) },
-    onSnapshot(cb, err) { const s = { path, cb }; subs.add(s); init().then(() => subs.has(s) && cb(isColl(path) ? snapColl(path) : snapDoc(path))).catch(e => err && err(e)); return () => subs.delete(s) },
+    get: async () => { await init(); if (mode === 'broken') throw { code: 'no_storage', message: why }; return isColl(path) ? snapColl(path) : snapDoc(path) },
+    onSnapshot(cb, err) { const s = { path, cb }; subs.add(s); init().then(() => { if (mode === 'broken') { err && err({ code: 'no_storage', message: why }); return } subs.has(s) && cb(isColl(path) ? snapColl(path) : snapDoc(path)) }).catch(e => err && err(e)); return () => subs.delete(s) },
     doc: id => ref(path + '/' + id),
     collection: c => ref(path + '/' + c)
   });
@@ -85,8 +90,28 @@
     async json(input) { const { text } = await ask(input, true); const a = text.indexOf('{'), b = text.lastIndexOf('}'), a2 = text.indexOf('['), b2 = text.lastIndexOf(']'); const s = a >= 0 && (a2 < 0 || a < a2) ? text.slice(a, b + 1) : text.slice(a2, b2 + 1); return JSON.parse(s) },
     async limits() { return { images: false } }
   });
+  function banner(t, c) {
+    const go = () => { let b = document.getElementById('gpBanner'); if (!b) { b = document.createElement('div'); b.id = 'gpBanner'; b.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);top:calc(8px + env(safe-area-inset-top,0px));z-index:10000;max-width:min(92vw,640px);padding:9px 14px;border-radius:10px;color:#fff;font:13.5px/1.45 system-ui,sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.25)'; document.body.appendChild(b) } b.style.background = c; b.textContent = t };
+    document.body ? go() : addEventListener('DOMContentLoaded', go);
+  }
+  function syncLabel() { const b = document.getElementById('gpLogin'); if (b && lastSync) b.title = 'Đồng bộ lúc ' + lastSync.toLocaleTimeString('vi-VN') }
+  // Dữ liệu lỡ lưu trong trình duyệt (khi máy chủ chưa sẵn sàng): cho đưa lên máy chủ.
+  function offerLocalUpload() {
+    if (mode !== 'server' || !edit) return;
+    let loc = {}; try { loc = JSON.parse(localStorage.getItem(LDB) || '{}') } catch (e) {}
+    const miss = Object.keys(loc).filter(p => !(p in docs)); if (!miss.length) return;
+    const n = miss.filter(p => p.includes('members/')).length;
+    const go = () => {
+      const b = document.createElement('button'); b.type = 'button';
+      b.textContent = `Đưa ${n || miss.length} ${n ? 'người' : 'mục'} đang lưu riêng trong trình duyệt này lên máy chủ`;
+      b.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:calc(52px + env(safe-area-inset-bottom,0px));z-index:10000;padding:10px 16px;border-radius:18px;border:0;background:#7d1a12;color:#fff;font:14px system-ui,sans-serif;cursor:pointer;box-shadow:0 4px 18px rgba(0,0,0,.25)';
+      b.onclick = async () => { b.disabled = true; let k = 0; for (const p of miss.sort((a, c) => (a.includes('members/') ? 1 : 0) - (c.includes('members/') ? 1 : 0))) { b.textContent = `Đang đưa lên ${++k}/${miss.length}…`; try { await write('set', p, loc[p]) } catch (e) {} } try { localStorage.removeItem(LDB) } catch (e) {} b.remove() };
+      document.body.appendChild(b);
+    };
+    document.body ? go() : addEventListener('DOMContentLoaded', go);
+  }
   function loginButton() {
-    if (mode !== 'server' || document.getElementById('gpLogin')) return;
+    if (mode !== 'server' || document.getElementById('gpLogin')) return; if (!document.body) { addEventListener('DOMContentLoaded', loginButton); return }
     const b = document.createElement('button');
     b.id = 'gpLogin'; b.type = 'button';
     b.textContent = pw() ? (edit ? 'Đăng xuất sửa' : 'Sai mật khẩu · đăng nhập lại') : (edit ? 'Đang mở quyền sửa' : 'Đăng nhập để sửa');
@@ -106,6 +131,7 @@
     async use(name) {
       await init();
       if (mode === 'local' && (name === 'assets' || name === 'sample')) return null;
+      if (mode === 'broken' && !['db', 'downloads', 'user'].includes(name)) return null;
       if (!edit && (name === 'assets' || name === 'sample')) return null;
       return caps[name] || null;
     }
